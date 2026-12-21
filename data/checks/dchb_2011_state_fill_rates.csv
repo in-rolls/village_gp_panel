@@ -1,0 +1,14 @@
+pc11_state_id,state_name,source_url,total_villages,cd_block_name_filled,cd_block_fill_pct,gp_code_filled,gp_name_filled,gp_name_fill_pct
+02,HIMACHAL PRADESH,https://web.archive.org/web/20220308if_/https://www.censusindia.gov.in/2011census/dchb/DCHB_Village_Release_0200.xlsx,20690,20690,100.0,0,0,0.0
+03,PUNJAB,https://web.archive.org/web/20220308if_/https://www.censusindia.gov.in/2011census/dchb/DCHB_Village_Release_0300.xlsx,12581,12581,100.0,9590,12578,99.98
+05,UTTARAKHAND,https://web.archive.org/web/20220308if_/https://www.censusindia.gov.in/2011census/dchb/DCHB_Village_Release_0500.xlsx,16793,16793,100.0,0,16363,97.44
+06,HARYANA,https://web.archive.org/web/20220308if_/https://www.censusindia.gov.in/2011census/dchb/DCHB_Village_Release_0600.xlsx,6841,6841,100.0,6696,6823,99.74
+18,ASSAM,https://web.archive.org/web/20220308if_/https://www.censusindia.gov.in/2011census/dchb/DCHB_Village_Release_1800.xlsx,26395,26395,100.0,522,17556,66.51
+20,JHARKHAND,https://web.archive.org/web/20220308if_/https://www.censusindia.gov.in/2011census/dchb/DCHB_Village_Release_2000.xlsx,32394,32394,100.0,6446,30440,93.97
+22,CHHATTISGARH,https://web.archive.org/web/20220308if_/https://www.censusindia.gov.in/2011census/dchb/DCHB_Village_Release_2200.xlsx,20126,20126,100.0,0,20126,100.0
+24,GUJARAT,https://web.archive.org/web/20220308if_/https://www.censusindia.gov.in/2011census/dchb/DCHB_Village_Release_2400.xlsx,18225,18225,100.0,17848,18225,100.0
+27,MAHARASHTRA,https://web.archive.org/web/20220308if_/https://www.censusindia.gov.in/2011census/dchb/DCHB_Village_Release_2700.xlsx,43665,43665,100.0,0,0,0.0
+28,ANDHRA PRADESH,https://web.archive.org/web/20220308if_/https://www.censusindia.gov.in/2011census/dchb/DCHB_Village_Release_2800.xlsx,27800,27800,100.0,0,27530,99.03
+29,KARNATAKA,https://web.archive.org/web/20220308if_/https://www.censusindia.gov.in/2011census/dchb/DCHB_Village_Release_2900.xlsx,29340,29340,100.0,0,29250,99.69
+32,KERALA,https://web.archive.org/web/20220308if_/https://www.censusindia.gov.in/2011census/dchb/DCHB_Village_Release_3200.xlsx,1018,1018,100.0,1018,1018,100.0
+33,TAMIL NADU,https://web.archive.org/web/20220308if_/https://www.censusindia.gov.in/2011census/dchb/DCHB_Village_Release_3300.xlsx,15979,15979,100.0,15970,15971,99.95

@@ -71,6 +71,17 @@ def test_urban_tables_invariants() -> None:
     }
 
 
+def test_dchb_2011_wave_invariants() -> None:
+    dchb_p = RELEASE_DIR / "village_gp_2011_dchb.parquet"
+    checks_p = REPO_ROOT / "data" / "checks" / "dchb_2011_state_fill_rates.csv"
+    assert dchb_p.exists()
+    assert checks_p.exists()
+    df = pd.read_parquet(dchb_p)
+    assert len(df) >= 250_000
+    assert (df["gp_name_2011"].fillna("").str.strip() != "").sum() >= 190_000
+    assert df["pc11_state_id"].nunique() >= 13
+
+
 def test_full_panel_if_present() -> None:
     if not PANEL_PATH.exists():
         return
