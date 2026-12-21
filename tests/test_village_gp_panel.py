@@ -54,6 +54,23 @@ def test_delim_panel_invariants() -> None:
     assert (df["gp_name"].fillna("").str.strip() != "").all()
 
 
+def test_urban_tables_invariants() -> None:
+    urb_dir = RELEASE_DIR / "urban"
+    ulbs = pd.read_parquet(urb_dir / "urban_local_bodies.parquet")
+    cov = pd.read_parquet(urb_dir / "ulb_village_coverage.parquet")
+    trans = pd.read_parquet(urb_dir / "rural_to_urban_transitions.parquet")
+
+    assert len(ulbs) >= 5000
+    assert ulbs["ulb_code"].isna().sum() == 0
+    assert cov["village_code"].dropna().nunique() >= 20_000
+    assert len(trans) >= 20_000
+    assert set(trans["transition_type"].unique()) >= {
+        "converted_to_new_ulb",
+        "merged_into_existing_ulb",
+        "reactivated_back_to_rural",
+    }
+
+
 def test_full_panel_if_present() -> None:
     if not PANEL_PATH.exists():
         return

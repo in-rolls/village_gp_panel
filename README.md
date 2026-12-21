@@ -21,6 +21,9 @@ and exact parent→child GP village weights across all of India with zero OCR.
 | [`data/release/village_gp_panel_from_delim.parquet`](data/release/village_gp_panel_from_delim.parquet) | **86,918 village-GP-year rows** (Rajasthan 2014/2025/2026, UP 2020/2025, Haryana 2015–2025) | Alternate `(state, district, block, village, year) → GP` panel built directly from official state Gazette delimitation repos via [`scripts/build_delim_panel.py`](scripts/build_delim_panel.py) |
 | [`data/release/delim_panel_summary.csv`](data/release/delim_panel_summary.csv) | State × year × period | Village and GP counts for the Gazette-based delimitation panel |
 | [`data/release/panel_summary.csv`](data/release/panel_summary.csv) | State × year | Village, GP, and block counts per state and LGD snapshot |
+| [`data/release/urban/urban_local_bodies.parquet`](data/release/urban/urban_local_bodies.parquet) | **5,050 active ULBs** (Dec 2026 LGD) | Isolated urban roster (Municipal Corporations, Municipalities, Nagar Panchayats) |
+| [`data/release/urban/ulb_village_coverage.parquet`](data/release/urban/ulb_village_coverage.parquet) | **35,416 rows** (`24,396` distinct villages) | Villages/land regions covered by ULBs, joinable on `village_code` |
+| [`data/release/urban/rural_to_urban_transitions.parquet`](data/release/urban/rural_to_urban_transitions.parquet) | **21,586 events** (2011–2026) | Isolated rural→urban conversions, ULB mergers (with `FULL`/`PART` extent), and urban→rural reactivations via [`scripts/build_urban_panel.py`](scripts/build_urban_panel.py) |
 
 ### Data quality notes
 
