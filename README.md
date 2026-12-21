@@ -18,7 +18,9 @@ and exact parent→child GP village weights across all of India with zero OCR.
 | --- | --- | --- |
 | `data/release/village_gp_panel.parquet` *(local build, ~84 MB, gitignored)* | **3,193,738 rows** (`2022`–`2026`, 31 rural states/UTs, ~622K villages/yr) | One row per `(state_code, village_code, year, lgd_gp_code)` with district, subdistrict, block, and Census 2011 village codes |
 | [`data/release/gp_lineage_transitions.parquet`](data/release/gp_lineage_transitions.parquet) | **1,532,961 edges** (`2022→2023`, `2023→2024`, `2024→2025`, `2025→2026`, `2022→2026`) | Derived `parent_lgd_gp_code → child_lgd_gp_code` crosswalk with `n_villages_moved`, `share_of_parent`, `share_of_child`, and `transition_type` |
-| [`data/release/panel_summary.csv`](data/release/panel_summary.csv) | State × year | Village, GP, and block counts per state and snapshot |
+| [`data/release/village_gp_panel_from_delim.parquet`](data/release/village_gp_panel_from_delim.parquet) | **86,918 village-GP-year rows** (Rajasthan 2014/2025/2026, UP 2020/2025, Haryana 2015–2025) | Alternate `(state, district, block, village, year) → GP` panel built directly from official state Gazette delimitation repos via [`scripts/build_delim_panel.py`](scripts/build_delim_panel.py) |
+| [`data/release/delim_panel_summary.csv`](data/release/delim_panel_summary.csv) | State × year × period | Village and GP counts for the Gazette-based delimitation panel |
+| [`data/release/panel_summary.csv`](data/release/panel_summary.csv) | State × year | Village, GP, and block counts per state and LGD snapshot |
 
 ### Data quality notes
 

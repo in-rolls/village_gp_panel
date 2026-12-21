@@ -42,6 +42,18 @@ def test_panel_summary_and_lineage_invariants() -> None:
     assert set(tonk["parent_lgd_gp_code"]) >= {"42159", "42196"}
 
 
+def test_delim_panel_invariants() -> None:
+    delim_p = RELEASE_DIR / "village_gp_panel_from_delim.parquet"
+    delim_s = RELEASE_DIR / "delim_panel_summary.csv"
+    assert delim_p.exists()
+    assert delim_s.exists()
+    df = pd.read_parquet(delim_p)
+    assert len(df) >= 80_000
+    assert set(df["state_name"].unique()) >= {"RAJASTHAN", "UTTAR PRADESH", "HARYANA"}
+    assert (df["village_name"].fillna("").str.strip() != "").all()
+    assert (df["gp_name"].fillna("").str.strip() != "").all()
+
+
 def test_full_panel_if_present() -> None:
     if not PANEL_PATH.exists():
         return

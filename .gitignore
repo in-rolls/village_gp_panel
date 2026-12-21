@@ -5,3 +5,4 @@ __pycache__/
 data/raw/
 data/release/*.parquet
 !data/release/gp_lineage_transitions.parquet
+!data/release/village_gp_panel_from_delim.parquet
