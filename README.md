@@ -57,7 +57,9 @@ python3 scripts/build_lgd_panel.py
 pytest -q
 ```
 
-## Roadmap (Pre-2022 Waves)
+## Data Sources & Verified Constraints
 
-- `year = 2011`: Census 2011 DCHB Village Directory (`Gram Panchayat Name` on `pc11_village_id`)
-- `year = 2019/2020`: Mission Antyodaya village-to-GP rosters
+- **2022–2026 LGD archives (`ramSeraph/opendata` `lgd-archive` + `lgd-parquet-latest`):** Complete all-India rural coverage (~622K villages/yr, ~255K–259K GPs/yr, exact `village_code` and `lgd_gp_code`). Constraint: early-2023 LGD `villages_by_blocks` overwrote `Block Code` with `District Code` nationwide (nulled out cleanly for `year = 2023`).
+- **2011 Census DCHB (`DCHB_Village_Release_*.xlsx` on Wayback Machine):** Checked Rajasthan (`DCHB_Village_Release_0800.xlsx`, 83.3 MB, 44,672 villages) — `CD Block Name` is 100.0% filled, **but `Gram Panchayat Code` and `Gram Panchayat Name` are 0.0% filled (`0 / 44,672`)**. Not usable for 2011 village→GP mapping.
+- **SHRUG `antyodaya_shrid.dta`:** Aggregates to `shrid2` and drops `gp_code`. Raw Mission Antyodaya 2019/2020 village tables (with `village_code` + `gp_code`) are needed for a 2019–2020 all-India wave.
+- **Pre-2022 state-level maps:** Sourced from official state Gazette delimitation notifications (`in-rolls/local_elections_delimitation_rajasthan`, `in-rolls/local_elections_delimitation_telangana`, and additional state repos as acquired).
