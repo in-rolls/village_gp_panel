@@ -10,9 +10,9 @@ two observations does not date a legal boundary change.
 | --- | --- | --- |
 | [Village memberships](data/release/village_gp_memberships.parquet) | 2020–2026, 8 dates | One row per `snapshot_date, state_code, village_code, lgd_gp_code` |
 | [Council overlaps](data/release/gp_lineage_transitions.parquet) | 2,332,681 council pairs over nine comparisons | Seven successive intervals plus April 2020 and February 2022 to December 2026 |
-| [`data/release/village_gp_panel_from_delim.parquet`](data/release/village_gp_panel_from_delim.parquet) | **86,918 village-GP-year rows** (Rajasthan 2014/2025/2026, UP 2020/2025, Haryana 2015–2025) | Alternate `(state, district, block, village, year) → GP` panel built directly from official state Gazette delimitation repos via [`scripts/build_delim_panel.py`](scripts/build_delim_panel.py) |
+| [`data/release/village_gp_panel_from_delim.parquet`](data/release/village_gp_panel_from_delim.parquet) | **86,918 village-GP-year rows** (Rajasthan 2014/2025/2026, UP 2020/2025, Haryana 2015–2025) | Village and GP names before and after delimitation built directly from official state Gazette delimitation repos via [`scripts/build_delim_panel.py`](scripts/build_delim_panel.py) |
 | [`data/release/village_gp_2011_dchb.parquet`](data/release/village_gp_2011_dchb.parquet) | **271,847 villages across 13 states** (`195,880` with populated 2011 GP names) | Historical 2011 Census DCHB `(district, cd_block, pc11_village_id) → gp_name_2011` baseline via [`scripts/build_dchb_2011_wave.py`](scripts/build_dchb_2011_wave.py) (fill rates per state logged in [`data/checks/dchb_2011_state_fill_rates.csv`](data/checks/dchb_2011_state_fill_rates.csv)) |
-| [`data/release/delim_panel_summary.csv`](data/release/delim_panel_summary.csv) | State × year × period | Village and GP counts for the Gazette-based delimitation panel |
+| [`data/release/delim_panel_summary.csv`](data/release/delim_panel_summary.csv) | State × year × period | Counts of distinct village and GP names in each group |
 | [`data/release/panel_summary.csv`](data/release/panel_summary.csv) | State × snapshot | Village, GP, and block counts per state and LGD snapshot |
 | [`data/release/urban/urban_local_bodies.parquet`](data/release/urban/urban_local_bodies.parquet) | **5,050 active ULBs** (Dec 2026 LGD) | Isolated urban roster (Municipal Corporations, Municipalities, Nagar Panchayats) |
 | [`data/release/urban/ulb_village_coverage.parquet`](data/release/urban/ulb_village_coverage.parquet) | **35,416 rows** (`24,396` distinct villages) | Villages/land regions covered by ULBs, joinable on `village_code` |
@@ -94,9 +94,27 @@ agree by construction.
 For example, Maharashtra village 526131 appears under **both** 174523 and
 174548 on all eight dates. Matching on village alone created a transfer
 in each direction. Both continuing memberships now survive without those
-cross-links. For the February 2022 to December 2026 comparison, different-code
-overlaps fall from 61,179 to 14,516 nationwide. The old labels and weights
-should not be combined with this release.
+cross-links.
+
+For February 2022 to December 2026, the [old comparison](https://github.com/in-rolls/village_gp_panel/blob/13b5464910a76ba7ecd083081b0e3582de93ca44/scripts/build_lgd_panel.py#L348-L366)
+had 61,179 rows with different GP codes. Five Rajasthan pairs each appeared
+twice under different child district names. Counting each parent and child
+code pair once within a state gives **61,174 distinct pairs** nationwide.
+Requiring at least one village exclusive to its GP on both dates leaves
+**14,516 pairs**. The old labels and weights should not be combined with
+this release.
+
+## Using the Gazette records
+
+Keep `period_role` with the year. Haryana lists the affected villages on
+each side of a split, so the earlier rows need not cover the entire parent
+GP. In Rajasthan the 2026 rows represent the post-delimitation side of
+the 2025 notifications. District names use Latin script in the 2014 table
+and Hindi in the later table.
+
+Even within a period, 915 combinations of state, year, district, block
+and village name list more than one GP name. Check the source before
+assigning a single council. Two villages can share a name.
 
 ## Sources and checks
 
