@@ -82,7 +82,9 @@ def test_delim_panel_invariants() -> None:
     assert delim_p.exists()
     assert delim_s.exists()
     df = pd.read_parquet(delim_p)
-    assert len(df) >= 80_000
+    assert len(df) == 86_918
+    keys = ["state_name", "year", "period_role", "district", "block", "village_name"]
+    assert df.groupby(keys, dropna=False).gp_name.nunique().gt(1).sum() == 915
     assert set(df["state_name"].unique()) >= {"RAJASTHAN", "UTTAR PRADESH", "HARYANA"}
     assert (df["village_name"].fillna("").str.strip() != "").all()
     assert (df["gp_name"].fillna("").str.strip() != "").all()
@@ -231,3 +233,35 @@ def test_census_id_zero_is_missing_in_every_export():
     panel = pd.read_parquet(PANEL_PATH, columns=["pc11_village_id", "village_code"])
     assert not panel.pc11_village_id.eq("000000").any()
     assert panel.village_code.notna().all()
+
+
+def test_different_code_pair_counts():
+    dates = ["2022-02-05", "2026-12-08"]
+    keys = ["state_code", "village_code"]
+    waves = [
+        pd.read_parquet(
+            PANEL_PATH,
+            filters=[("snapshot_date", "=", day)],
+            columns=keys + ["lgd_gp_code"],
+        ).rename(columns={"lgd_gp_code": side})
+        for day, side in zip(dates, ["parent", "child"])
+    ]
+    joined = waves[0].merge(waves[1], on=keys)
+    # A shared village yields multiple rows even if just one has different codes.
+    exclusive = ~joined.duplicated(keys, keep=False)
+    changed = joined.parent.ne(joined.child)
+    pairs = ["state_code", "parent", "child"]
+    assert len(joined.loc[changed, pairs].drop_duplicates()) == 61_174
+    expected = joined.loc[changed & exclusive, pairs].drop_duplicates()
+    assert len(expected) == 14_516
+    edges = pd.read_parquet(
+        TRANS_PATH,
+        filters=[("from_date", "=", dates[0]), ("to_date", "=", dates[1])],
+        columns=["state_code", "parent_lgd_gp_code", "child_lgd_gp_code"],
+    ).rename(columns=lambda name: name.removesuffix("_lgd_gp_code"))
+    actual = edges[edges.parent.ne(edges.child)]
+    assert not actual.duplicated().any()
+    pd.testing.assert_frame_equal(
+        expected.sort_values(pairs, ignore_index=True),
+        actual.sort_values(pairs, ignore_index=True),
+    )

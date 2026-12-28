@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an alternate (state, district, block, village, year) -> GP panel
+"""Build village and GP name records by year and delimitation period
 directly from official state Gazette delimitation repositories:
 
 - in-rolls/local_elections_delimitation_rajasthan (2014 pre-delim, 2025 pre & post)
@@ -221,7 +221,9 @@ def load_up() -> pd.DataFrame:
         old_blk = str(r.old_block_hi or "").strip()
         new_blk = str(r.new_block_hi or "").strip() or old_blk
         old_gp = str(r.old_gp_name_hi or "").strip()
-        new_gp = "" if bool(r.is_urbanized_note) else str(r.new_gp_name_hi or "").strip()
+        new_gp = (
+            "" if bool(r.is_urbanized_note) else str(r.new_gp_name_hi or "").strip()
+        )
         src = str(r.source_pdf or "")
         if old_gp:
             for v in _split_numbered_list(r.old_villages_hi):
@@ -270,7 +272,9 @@ def main() -> None:
     panel.to_parquet(OUT_PARQUET, index=False)
 
     summ = (
-        panel.groupby(["state_name", "year", "period_role", "source_repo"], dropna=False)
+        panel.groupby(
+            ["state_name", "year", "period_role", "source_repo"], dropna=False
+        )
         .agg(
             n_rows=("village_name", "size"),
             n_districts=("district", "nunique"),
