@@ -220,3 +220,14 @@ def test_2019_roster_counts():
     assert (by_state.same_single_block <= by_state.present_in_april).all()
     assert (by_state.present_in_april <= by_state.council_codes).all()
     assert by_state.same_single_block.sum() == 182416
+
+
+def test_census_id_zero_is_missing_in_every_export():
+    from scripts.build_lgd_panel import _pad_census
+
+    ids = _pad_census(pd.Series(["000000", "0", "0.0", "001203", "1203"]), 6)
+    assert ids.iloc[:3].isna().all()
+    assert ids.iloc[3:].tolist() == ["001203", "001203"]
+    panel = pd.read_parquet(PANEL_PATH, columns=["pc11_village_id", "village_code"])
+    assert not panel.pc11_village_id.eq("000000").any()
+    assert panel.village_code.notna().all()

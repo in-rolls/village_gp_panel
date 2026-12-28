@@ -67,7 +67,7 @@ agree by construction.
   subdistrict, block, village and GP. IDs are strings. State names are uppercase,
   `year` is an integer and `snapshot_date` an ISO date string. `source` identifies
   the input series. `pc11_state_id` and `pc11_village_id` are padded Census
-  fields. From 2022 the state field is derived from LGD state code and may
+  fields. All-zero Census IDs are missing. From 2022 the state field is derived from LGD state code and may
   differ from historical Census geography. Missing or disputed geography
   stays null. The January 2023 block file repeated district codes across
   India, so neither interval touching that observation has strict matches.

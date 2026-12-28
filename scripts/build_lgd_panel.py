@@ -98,7 +98,7 @@ def _clean_code(s: pd.Series) -> pd.Series:
 def _pad_census(s: pd.Series, width: int) -> pd.Series:
     cleaned = _clean_code(s)
     digits = cleaned.where(cleaned.str.fullmatch(r"\d+"), pd.NA)
-    nonzero = digits.where(digits != "0", pd.NA)
+    nonzero = digits.mask(digits.str.fullmatch("0+", na=False))
     return nonzero.str.zfill(width)
 
 
