@@ -8,3 +8,4 @@ data/release/*.parquet
 !data/release/village_gp_panel_from_delim.parquet
 !data/release/village_gp_2011_dchb.parquet
 !data/release/urban/*.parquet
+!data/release/village_gp_memberships.parquet

@@ -1,25 +1,17 @@
-#!/usr/bin/env python3
-"""Build an all-India (state, district, block, village, year) -> GP panel
-and derived parent -> child GP lineage transitions from annual LGD snapshots.
-
-Sources:
-- 2022-2025: ramSeraph/opendata lgd-archive monthly dumps (gp_mapping + villages_by_blocks)
-- 2026: canonical Dec 2026 LGD Parquet snapshot from sibling in-rolls/lgd
-
-Outputs under data/release/:
-- village_gp_panel.parquet        (one row per state, village, year, lgd_gp_code)
-- gp_lineage_transitions.parquet  (parent_lgd_gp_code -> child_lgd_gp_code with village weights)
-- panel_summary.csv               (state x year GP and village counts)
-"""
+"""Build dated LGD memberships and compare recorded village sets across India."""
 
 import argparse
 import re
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 import pandas as pd
+
+if __package__:
+    from .archived_directories import DIRECTORIES, directory_file, read_directory
+else:
+    from archived_directories import DIRECTORIES, directory_file, read_directory
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE_DIR = REPO_ROOT / "data" / "raw" / "lgd_archive"
@@ -78,8 +70,8 @@ def _pick_latest_csv_in_7z(archive_path: Path) -> str:
 
 def _extract_snapshot_date(csv_name: str, fallback_year: int) -> str:
     m = re.search(r"(\d{2})([A-Za-z]{3})(\d{4})", csv_name)
-    if not m:
-        return f"{fallback_year}-01-01"
+    if not m or int(m[3]) != fallback_year:
+        raise ValueError(f"Unexpected LGD member date in {csv_name}")
     day, mon_str, yr = m.groups()
     months = {
         "jan": "01",
@@ -95,7 +87,7 @@ def _extract_snapshot_date(csv_name: str, fallback_year: int) -> str:
         "nov": "11",
         "dec": "12",
     }
-    return f"{yr}-{months.get(mon_str.lower(), '01')}-{day}"
+    return f"{yr}-{months[mon_str.lower()]}-{day}"
 
 
 def _clean_code(s: pd.Series) -> pd.Series:
@@ -144,9 +136,13 @@ def load_archive_year(year: int, gp_7z: Path, blk_7z: Path) -> pd.DataFrame:
             "year": year,
             "snapshot_date": snap_date,
             "source": f"lgd_archive_{year}",
-            "state_code": _clean_code(gp_raw[_first_col(gp_raw, ["State Code", "state_code"])]),
+            "state_code": _clean_code(
+                gp_raw[_first_col(gp_raw, ["State Code", "state_code"])]
+            ),
             "state_name": gp_raw[
-                _first_col(gp_raw, ["State Name", "State Name (In English)", "state_name"])
+                _first_col(
+                    gp_raw, ["State Name", "State Name (In English)", "state_name"]
+                )
             ]
             .astype(str)
             .str.strip()
@@ -155,12 +151,16 @@ def load_archive_year(year: int, gp_7z: Path, blk_7z: Path) -> pd.DataFrame:
                 gp_raw[_first_col(gp_raw, ["District Code", "district_code"])]
             ),
             "district_name": gp_raw[
-                _first_col(gp_raw, ["District Name (In English)", "District Name", "district_name"])
+                _first_col(
+                    gp_raw,
+                    ["District Name (In English)", "District Name", "district_name"],
+                )
             ].str.strip(),
             "subdistrict_code": _clean_code(
                 gp_raw[
                     _first_col(
-                        gp_raw, ["Sub District Code", "Subdistrict Code", "subdistrict_code"]
+                        gp_raw,
+                        ["Sub District Code", "Subdistrict Code", "subdistrict_code"],
                     )
                 ]
             ),
@@ -178,16 +178,25 @@ def load_archive_year(year: int, gp_7z: Path, blk_7z: Path) -> pd.DataFrame:
                 gp_raw[_first_col(gp_raw, ["Village Code", "village_code"])]
             ),
             "village_name": gp_raw[
-                _first_col(gp_raw, ["Village Name (In English)", "Village Name", "village_name"])
+                _first_col(
+                    gp_raw,
+                    ["Village Name (In English)", "Village Name", "village_name"],
+                )
             ].str.strip(),
             "pc11_village_id": _pad_census(
                 gp_raw[
-                    _first_col(gp_raw, ["Village Census Code 2011", "village_census_2011_code"])
+                    _first_col(
+                        gp_raw, ["Village Census Code 2011", "village_census_2011_code"]
+                    )
                 ],
                 6,
             ),
             "lgd_gp_code": _clean_code(
-                gp_raw[_first_col(gp_raw, ["Local Body Code", "Localbody Code", "local_body_code"])]
+                gp_raw[
+                    _first_col(
+                        gp_raw, ["Local Body Code", "Localbody Code", "local_body_code"]
+                    )
+                ]
             ),
             "gp_name": gp_raw[
                 _first_col(
@@ -203,7 +212,7 @@ def load_archive_year(year: int, gp_7z: Path, blk_7z: Path) -> pd.DataFrame:
     )
     gp["pc11_state_id"] = _pad_census(gp["state_code"], 2)
 
-    # Attach block_code and block_name from villages_by_blocks (1 block per village).
+    # A village with inconsistent block records cannot support an exact match.
     v_col = _first_col(blk_raw, ["Village code", "Village Code", "village_code"])
     bc_col = _first_col(
         blk_raw, ["Block code", "Block Code", "Development Block Code", "block_code"]
@@ -218,53 +227,66 @@ def load_archive_year(year: int, gp_7z: Path, blk_7z: Path) -> pd.DataFrame:
             "block_name",
         ],
     )
-    # Guard against the 2023 LGD portal export bug where Block Code was overwritten
-    # with District Code (every row has block_code == district_code).
-    d_col = _first_col(blk_raw, ["District code", "District Code", "district_code"])
-    if d_col is not None:
-        blk_dist = _clean_code(blk_raw[d_col])
-        blk_codes = _clean_code(blk_raw[bc_col])
-        valid_mask = blk_dist.notna() & blk_codes.notna()
-        if valid_mask.any() and (blk_dist[valid_mask] == blk_codes[valid_mask]).mean() > 0.90:
-            blk = pd.DataFrame(columns=["village_code", "block_code", "block_name"])
-        else:
-            blk = (
-                pd.DataFrame(
-                    {
-                        "village_code": _clean_code(blk_raw[v_col]),
-                        "block_code": blk_codes,
-                        "block_name": blk_raw[bn_col].astype(str).str.strip(),
-                    }
-                )
-                .dropna(subset=["village_code", "block_code"])
-                .drop_duplicates(subset=["village_code"])
-            )
-    else:
-        blk = (
-            pd.DataFrame(
-                {
-                    "village_code": _clean_code(blk_raw[v_col]),
-                    "block_code": _clean_code(blk_raw[bc_col]),
-                    "block_name": blk_raw[bn_col].astype(str).str.strip(),
-                }
-            )
-            .dropna(subset=["village_code", "block_code"])
-            .drop_duplicates(subset=["village_code"])
-        )
+    return attach_blocks(gp, blk_raw, v_col, bc_col, bn_col)
 
-    out = gp.merge(blk, on="village_code", how="left")
-    # Keep only rows mapped to a Gram Panchayat (drop unmapped/forest/ULB rows).
-    out = out.dropna(subset=["village_code", "lgd_gp_code"])
-    out = out[out["lgd_gp_code"] != "0"]
-    out = out.drop_duplicates(subset=["state_code", "village_code", "lgd_gp_code"])
-    return out[PANEL_COLS]
+
+VILLAGE = ["state_code", "village_code"]
+MEMBERSHIP = [*VILLAGE, "lgd_gp_code"]
+COUNCIL = ["state_code", "lgd_gp_code"]
+
+
+def clear_conflicts(frame, keys, columns):
+    """Keep the membership when its geography is disputed. Never pick the first code."""
+    repeated = frame.duplicated(keys, keep=False)
+    if repeated.any():
+        groups = frame.loc[repeated].groupby(keys)
+        conflict = groups[columns[0]].transform("nunique", dropna=False).gt(1)
+        frame.loc[conflict[conflict].index, columns] = pd.NA
+        if len(columns) > 1:
+            labels = groups[columns[1]].transform("nunique", dropna=False).gt(1)
+            frame.loc[labels[labels].index, columns[1]] = pd.NA
+
+
+def memberships(data):
+    frame = data[PANEL_COLS].dropna(subset=MEMBERSHIP).copy()
+    frame = frame[frame.lgd_gp_code.ne("0")].copy()
+    for level in ["district", "subdistrict", "block"]:
+        clear_conflicts(frame, VILLAGE, [level + "_code", level + "_name"])
+    frame = frame.drop_duplicates()
+    if frame.duplicated(MEMBERSHIP).any():
+        raise ValueError("Conflicting descriptions of the same village and GP")
+    return frame
+
+
+def attach_blocks(gp, raw, village, code, name):
+    state = _first_col(raw, ["State Code", "state_code"])
+    district = _first_col(raw, ["District Code", "district_code"])
+    blocks = pd.DataFrame(
+        {
+            "state_code": _clean_code(raw[state]),
+            "village_code": _clean_code(raw[village]),
+            "block_code": _clean_code(raw[code]),
+            "block_name": raw[name].str.strip(),
+        }
+    ).dropna(subset=VILLAGE)
+    # The January 2023 export copied district codes into the block field.
+    district_codes = _clean_code(raw.loc[blocks.index, district])
+    valid = blocks.block_code.notna() & district_codes.notna()
+    if valid.any() and blocks.block_code[valid].eq(district_codes[valid]).mean() > 0.90:
+        blocks = blocks.iloc[:0]
+    clear_conflicts(blocks, VILLAGE, ["block_code", "block_name"])
+    return memberships(
+        gp.merge(blocks.drop_duplicates(), on=VILLAGE, how="left", validate="m:1")
+    )
 
 
 def load_2026_snapshot(lgd_2026_dir: Path) -> pd.DataFrame:
-    gp_files = sorted(lgd_2026_dir.glob("gp_mapping.*.parquet"))
-    blk_files = sorted(lgd_2026_dir.glob("villages_by_blocks.*.parquet"))
-    if not gp_files or not blk_files:
-        raise FileNotFoundError(f"Missing 2026 LGD parquet files in {lgd_2026_dir}")
+    gp_files = sorted(lgd_2026_dir.glob("gp_mapping.2026-12-08.*.parquet"))
+    blk_files = sorted(lgd_2026_dir.glob("villages_by_blocks.2026-12-08.*.parquet"))
+    if len(gp_files) != 1 or len(blk_files) != 1:
+        raise FileNotFoundError(
+            f"Expected one December 8 export of each type in {lgd_2026_dir}"
+        )
     gp_raw = pd.read_parquet(gp_files[-1])
     blk_raw = pd.read_parquet(blk_files[-1])
 
@@ -290,163 +312,162 @@ def load_2026_snapshot(lgd_2026_dir: Path) -> pd.DataFrame:
             "gp_name": gp_raw["local_body_name"].astype(str).str.strip(),
         }
     )
-    blk = (
-        pd.DataFrame(
-            {
-                "village_code": _clean_code(blk_raw["village_code"]),
-                "block_code": _clean_code(blk_raw["block_code"]),
-                "block_name": blk_raw["block_name"].astype(str).str.strip(),
-            }
-        )
-        .dropna(subset=["village_code", "block_code"])
-        .drop_duplicates(subset=["village_code"])
-    )
-    out = gp.merge(blk, on="village_code", how="left")
-    out = out.dropna(subset=["village_code", "lgd_gp_code"])
-    out = out[out["lgd_gp_code"] != "0"]
-    out = out.drop_duplicates(subset=["state_code", "village_code", "lgd_gp_code"])
-    return out[PANEL_COLS]
+    return attach_blocks(gp, blk_raw, "village_code", "block_code", "block_name")
 
 
-def build_lineage_transitions(panel: pd.DataFrame) -> pd.DataFrame:
-    """Derive parent_lgd_gp_code -> child_lgd_gp_code crosswalks by joining
-    consecutive years (plus cumulative first->last year) on village_code."""
-    years = sorted(panel["year"].unique().tolist())
-    pairs = [(years[i], years[i + 1]) for i in range(len(years) - 1)]
-    if len(years) >= 3:
-        pairs.append((years[0], years[-1]))
-
-    all_edges: list[pd.DataFrame] = []
-    for y0, y1 in pairs:
-        a = panel[panel["year"] == y0][
-            ["state_code", "state_name", "district_name", "village_code", "lgd_gp_code", "gp_name"]
-        ].rename(
-            columns={
-                "lgd_gp_code": "parent_lgd_gp_code",
-                "gp_name": "parent_gp_name",
-                "district_name": "parent_district_name",
-            }
-        )
-        b = panel[panel["year"] == y1][
-            ["state_code", "district_name", "village_code", "lgd_gp_code", "gp_name"]
-        ].rename(
-            columns={
-                "lgd_gp_code": "child_lgd_gp_code",
-                "gp_name": "child_gp_name",
-                "district_name": "child_district_name",
-            }
-        )
-
-        parent_sizes = (
-            a.groupby("parent_lgd_gp_code")["village_code"].nunique().rename("n_parent_villages")
-        )
-        child_sizes = (
-            b.groupby("child_lgd_gp_code")["village_code"].nunique().rename("n_child_villages")
-        )
-        existing_parents = set(a["parent_lgd_gp_code"].unique())
-
-        joined = a.merge(b, on=["state_code", "village_code"], how="inner")
-        edges = (
-            joined.groupby(
-                [
-                    "state_code",
-                    "state_name",
-                    "parent_district_name",
-                    "child_district_name",
-                    "parent_lgd_gp_code",
-                    "parent_gp_name",
-                    "child_lgd_gp_code",
-                    "child_gp_name",
-                ],
-                dropna=False,
-            )["village_code"]
-            .nunique()
-            .reset_index(name="n_villages_moved")
-        )
-        edges = edges.merge(parent_sizes, on="parent_lgd_gp_code", how="left")
-        edges = edges.merge(child_sizes, on="child_lgd_gp_code", how="left")
-        edges["share_of_parent"] = (edges["n_villages_moved"] / edges["n_parent_villages"]).round(4)
-        edges["share_of_child"] = (edges["n_villages_moved"] / edges["n_child_villages"]).round(4)
-        edges["from_year"] = y0
-        edges["to_year"] = y1
-        edges["is_new_child_gp"] = ~edges["child_lgd_gp_code"].isin(existing_parents)
-
-        same_gp = edges["parent_lgd_gp_code"] == edges["child_lgd_gp_code"]
-        exact_1_to_1 = (
-            same_gp
-            & (edges["n_villages_moved"] == edges["n_parent_villages"])
-            & (edges["n_villages_moved"] == edges["n_child_villages"])
-        )
-        edges["transition_type"] = "reassigned_to_existing_gp"
-        edges.loc[edges["is_new_child_gp"], "transition_type"] = "split_to_new_gp"
-        edges.loc[same_gp & ~exact_1_to_1, "transition_type"] = "same_gp_boundary_changed"
-        edges.loc[exact_1_to_1, "transition_type"] = "unchanged"
-
-        all_edges.append(edges)
-
-    return pd.concat(all_edges, ignore_index=True)
+def build_panel(lgd_dir, download):
+    for date in DIRECTORIES:
+        path = directory_file(ARCHIVE_DIR, date, download)
+        yield memberships(read_directory(path, date))
+    for year, gp, blocks in ANNUAL_ARCHIVES:
+        yield load_archive_year(year, ARCHIVE_DIR / gp, ARCHIVE_DIR / blocks)
+    yield load_2026_snapshot(lgd_dir)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--lgd-2026-dir", type=Path, default=DEFAULT_LGD_2026_DIR)
-    args = parser.parse_args()
-
-    t0 = time.time()
-    RELEASE_DIR.mkdir(parents=True, exist_ok=True)
-
-    frames: list[pd.DataFrame] = []
-    for year, gp_name, blk_name in ANNUAL_ARCHIVES:
-        t_y = time.time()
-        df_y = load_archive_year(year, ARCHIVE_DIR / gp_name, ARCHIVE_DIR / blk_name)
-        print(
-            f"Loaded {year} ({df_y['snapshot_date'].iloc[0]}): {len(df_y):,} rows | "
-            f"{df_y['lgd_gp_code'].nunique():,} GPs | {df_y['village_code'].nunique():,} villages "
-            f"({time.time() - t_y:.1f}s)",
-            flush=True,
-        )
-        frames.append(df_y)
-
-    t_26 = time.time()
-    df_26 = load_2026_snapshot(args.lgd_2026_dir)
-    print(
-        f"Loaded 2026 ({df_26['snapshot_date'].iloc[0]}): {len(df_26):,} rows | "
-        f"{df_26['lgd_gp_code'].nunique():,} GPs | {df_26['village_code'].nunique():,} villages "
-        f"({time.time() - t_26:.1f}s)",
-        flush=True,
-    )
-    frames.append(df_26)
-
+def write_panel(lgd_dir, download, output):
+    frames = []
+    for frame in build_panel(lgd_dir, download):
+        print(frame.snapshot_date.iloc[0], len(frame), flush=True)
+        frames.append(frame)
     panel = pd.concat(frames, ignore_index=True)
     panel["year"] = panel["year"].astype("int16")
-    panel_path = RELEASE_DIR / "village_gp_panel.parquet"
-    panel.to_parquet(panel_path, index=False)
-    print(
-        f"\nWrote {panel_path} ({len(panel):,} rows, {panel_path.stat().st_size / 1e6:.1f} MB)",
-        flush=True,
-    )
+    panel.to_parquet(output, compression="zstd", compression_level=10, index=False)
+    return panel
 
+
+def roster(frame):
+    """Describe each GP once, even if member villages have different locations."""
+    rows = frame[MEMBERSHIP].copy()
+    if rows.duplicated().any() or rows.isna().any().any():
+        raise ValueError("Expected unique, complete state-village-GP memberships")
+    rows["shared"] = rows.duplicated(VILLAGE, keep=False)
+    groups = frame.groupby(COUNCIL, sort=False)
+    stats = groups.size().rename("villages").to_frame()
+    stats["shared"] = rows.groupby(COUNCIL, sort=False).shared.sum()
+    for col in ["district_code", "block_code", "district_name", "gp_name"]:
+        values = groups[col]
+        stats[col] = values.first().where(values.nunique(dropna=False).eq(1))
+    return rows, stats
+
+
+def compare_rosters(first, second):
+    a, parents = first
+    b, children = second
+    # Shared villages can document continuing membership in a given GP.
+    # Joining them on village alone would invent all pairwise transfers.
+    stable = a[MEMBERSHIP].merge(b[MEMBERSHIP], on=MEMBERSHIP)
+    stable = stable.rename(columns={"lgd_gp_code": "parent_lgd_gp_code"})
+    stable["child_lgd_gp_code"] = stable.parent_lgd_gp_code
+    unique = a.loc[~a.shared, MEMBERSHIP].merge(
+        b.loc[~b.shared, MEMBERSHIP], on=VILLAGE, validate="1:1", suffixes=("_a", "_b")
+    )
+    changed = unique[unique.lgd_gp_code_a.ne(unique.lgd_gp_code_b)].rename(
+        columns={
+            "lgd_gp_code_a": "parent_lgd_gp_code",
+            "lgd_gp_code_b": "child_lgd_gp_code",
+        }
+    )
+    keys = ["state_code", "parent_lgd_gp_code", "child_lgd_gp_code"]
+    edges = (
+        pd.concat([stable, changed])
+        .groupby(keys)
+        .size()
+        .reset_index(name="n_villages_in_common")
+    )
+    common = edges.n_villages_in_common
+    full = pd.Series(True, index=edges.index)
+    for side, stats in [("parent", parents), ("child", children)]:
+        fields = stats.add_prefix(side + "_").rename(
+            columns={
+                side + "_villages": "n_" + side + "_villages",
+                side + "_shared": "n_" + side + "_shared",
+            }
+        )
+        edges = edges.join(
+            fields, on=["state_code", side + "_lgd_gp_code"], validate="m:1"
+        )
+        size = edges["n_" + side + "_villages"]
+        full &= common.eq(size)
+        edges["share_of_" + side] = (common / size).round(4)
+    same = edges.parent_lgd_gp_code.eq(edges.child_lgd_gp_code)
+    edges["n_villages_moved"] = common.where(~same, 0)
+    edges["is_new_child_gp"] = ~pd.MultiIndex.from_frame(
+        edges[["state_code", "child_lgd_gp_code"]]
+    ).isin(parents.index)
+    edges["same_village_set"] = (
+        full
+        & edges.n_parent_shared.eq(0)
+        & edges.n_child_shared.eq(0)
+        & edges.parent_district_code.eq(edges.child_district_code)
+        & edges.parent_block_code.eq(edges.child_block_code)
+        & edges.parent_district_code.notna()
+        & edges.parent_block_code.notna()
+    ).fillna(False)
+    edges["transition_type"] = "different_code_overlap"
+    edges.loc[same & ~full, "transition_type"] = "same_code_changed_membership"
+    edges.loc[same & full, "transition_type"] = "unchanged"
+    return edges
+
+
+def build_lineage_transitions(panel):
+    dates = sorted(panel.snapshot_date.unique())
+    pairs = list(zip(dates, dates[1:]))
+    for start in [dates[0], "2022-02-05"]:
+        if start in dates[:-2] and (start, dates[-1]) not in pairs:
+            pairs.append((start, dates[-1]))
+    snapshots = {date: roster(frame) for date, frame in panel.groupby("snapshot_date")}
+    names = (
+        panel.drop_duplicates(["snapshot_date", "state_code"])
+        .set_index(["snapshot_date", "state_code"])
+        .state_name
+    )
+    for old, new in pairs:
+        edges = compare_rosters(snapshots[old], snapshots[new])
+        edges["from_date"], edges["to_date"] = old, new
+        edges["from_year"], edges["to_year"] = int(old[:4]), int(new[:4])
+        edges["state_name"] = edges.state_code.map(names.loc[old])
+        print(old, new, len(edges), int(edges.same_village_set.sum()), flush=True)
+        yield edges
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--lgd-2026-dir", type=Path, default=DEFAULT_LGD_2026_DIR)
+    parser.add_argument("--download-early", action="store_true")
+    parser.add_argument(
+        "--from-panel", action="store_true", help="Reuse the dated memberships"
+    )
+    args = parser.parse_args()
+    RELEASE_DIR.mkdir(parents=True, exist_ok=True)
+    path = RELEASE_DIR / "village_gp_memberships.parquet"
+    if args.from_panel:
+        panel = pd.read_parquet(path)
+    else:
+        panel = write_panel(args.lgd_2026_dir, args.download_early, path)
+    panel["shared"] = panel.duplicated(["snapshot_date", *VILLAGE], keep=False)
     summary = (
-        panel.groupby(["year", "snapshot_date", "state_code", "state_name"], dropna=False)
+        panel.groupby(
+            ["year", "snapshot_date", "state_code", "state_name"], dropna=False
+        )
         .agg(
             n_rows=("village_code", "size"),
             n_villages=("village_code", "nunique"),
             n_gps=("lgd_gp_code", "nunique"),
             n_blocks=("block_code", "nunique"),
+            n_shared_memberships=("shared", "sum"),
+            n_with_district=("district_code", "count"),
+            n_with_block=("block_code", "count"),
         )
         .reset_index()
-        .sort_values(["state_code", "year"])
+        .sort_values(["state_code", "snapshot_date"])
     )
     summary.to_csv(RELEASE_DIR / "panel_summary.csv", index=False)
-
-    transitions = build_lineage_transitions(panel)
-    trans_path = RELEASE_DIR / "gp_lineage_transitions.parquet"
-    transitions.to_parquet(trans_path, index=False)
-    trans_mb = trans_path.stat().st_size / 1e6
-    print(
-        f"Wrote {trans_path} ({len(transitions):,} edges, {trans_mb:.1f} MB) "
-        f"in {time.time() - t0:.1f}s total",
-        flush=True,
+    transitions = pd.concat(build_lineage_transitions(panel), ignore_index=True)
+    transitions.to_parquet(
+        RELEASE_DIR / "gp_lineage_transitions.parquet",
+        index=False,
+        compression="zstd",
+        compression_level=10,
     )
 
 

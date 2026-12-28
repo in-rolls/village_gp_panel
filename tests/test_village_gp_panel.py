@@ -2,11 +2,14 @@ from pathlib import Path
 
 import pandas as pd
 
+from scripts.archived_directories import repair_april
+from scripts.build_lgd_panel import clear_conflicts, compare_rosters, roster
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RELEASE_DIR = REPO_ROOT / "data" / "release"
 TRANS_PATH = RELEASE_DIR / "gp_lineage_transitions.parquet"
 SUMMARY_PATH = RELEASE_DIR / "panel_summary.csv"
-PANEL_PATH = RELEASE_DIR / "village_gp_panel.parquet"
+PANEL_PATH = RELEASE_DIR / "village_gp_memberships.parquet"
 
 
 def test_panel_summary_and_lineage_invariants() -> None:
@@ -14,7 +17,15 @@ def test_panel_summary_and_lineage_invariants() -> None:
     assert TRANS_PATH.exists()
 
     summ = pd.read_csv(SUMMARY_PATH)
-    assert sorted(summ["year"].unique().tolist()) == [2022, 2023, 2024, 2025, 2026]
+    assert sorted(summ["year"].unique().tolist()) == [
+        2020,
+        2021,
+        2022,
+        2023,
+        2024,
+        2025,
+        2026,
+    ]
     # All state names standardized to uppercase (no RAJASTHAN vs Rajasthan splits).
     assert (summ["state_name"] == summ["state_name"].str.upper()).all()
     assert summ["state_code"].nunique() >= 31
@@ -23,10 +34,33 @@ def test_panel_summary_and_lineage_invariants() -> None:
     raj = summ[summ["state_code"].astype(str) == "8"].set_index("year")
     assert 11100 <= int(raj.loc[2025, "n_gps"]) <= 11350
     assert 14400 <= int(raj.loc[2026, "n_gps"]) <= 14550
-    assert int(raj.loc[2023, "n_blocks"]) == 0  # 2023 LGD portal district-in-block bug nulled out
+    assert (
+        int(raj.loc[2023, "n_blocks"]) == 0
+    )  # 2023 LGD portal district-in-block bug nulled out
 
     trans = pd.read_parquet(TRANS_PATH)
-    assert len(trans) > 1_400_000
+    assert not trans.duplicated(
+        [
+            "state_code",
+            "parent_lgd_gp_code",
+            "child_lgd_gp_code",
+            "from_date",
+            "to_date",
+        ]
+    ).any()
+    assert trans[["from_date", "to_date"]].drop_duplicates().shape[0] == 9
+    assert (trans.from_date < trans.to_date).all()
+    strict = trans[trans.same_village_set]
+    for side in ["parent", "child"]:
+        assert strict["n_" + side + "_shared"].eq(0).all()
+        assert strict["n_" + side + "_villages"].eq(strict.n_villages_in_common).all()
+        assert not strict.duplicated(
+            ["from_date", "to_date", "state_code", side + "_lgd_gp_code"]
+        ).any()
+    assert not strict.from_year.eq(2023).any() and not strict.to_year.eq(2023).any()
+    continuing = trans.parent_lgd_gp_code.eq(trans.child_lgd_gp_code)
+    assert trans.loc[continuing, "n_villages_moved"].eq(0).all()
+    assert trans.loc[~continuing, "n_villages_moved"].gt(0).all()
     assert trans["parent_lgd_gp_code"].isna().sum() == 0
     assert trans["child_lgd_gp_code"].isna().sum() == 0
     assert (trans["share_of_parent"].between(0, 1)).all()
@@ -82,12 +116,107 @@ def test_dchb_2011_wave_invariants() -> None:
     assert df["pc11_state_id"].nunique() >= 13
 
 
-def test_full_panel_if_present() -> None:
-    if not PANEL_PATH.exists():
-        return
+def test_memberships_and_dated_totals():
     panel = pd.read_parquet(
-        PANEL_PATH, columns=["year", "state_code", "village_code", "lgd_gp_code"]
+        PANEL_PATH,
+        columns=[
+            "snapshot_date",
+            "state_code",
+            "village_code",
+            "lgd_gp_code",
+            "gp_name",
+        ],
     )
-    assert len(panel) > 3_100_000
-    assert panel["village_code"].isna().sum() == 0
-    assert panel["lgd_gp_code"].isna().sum() == 0
+    keys = ["snapshot_date", "state_code", "village_code", "lgd_gp_code"]
+    assert not panel.duplicated(keys).any()
+    assert not panel[keys].isna().any().any()
+    counts = panel.groupby(keys[:2]).agg(
+        n_rows=("village_code", "size"),
+        n_gps=("lgd_gp_code", "nunique"),
+        n_villages=("village_code", "nunique"),
+    )
+    summary = pd.read_csv(SUMMARY_PATH, dtype={"state_code": str}).set_index(keys[:2])
+    pd.testing.assert_frame_equal(
+        counts, summary[counts.columns].sort_index(), check_dtype=False
+    )
+    assert counts.loc[("2020-04-17", "27")].tolist() == [43723, 27877, 43683]
+    assert counts.loc[("2020-11-28", "27")].tolist() == [43728, 27881, 43688]
+    assert counts.loc[("2021-01-11", "27")].tolist() == [43728, 27884, 43688]
+    example = panel[panel.village_code.eq("526131")]
+    assert len(example) == 16
+    assert set(example.lgd_gp_code) == {"174523", "174548"}
+    edges = pd.read_parquet(
+        TRANS_PATH, filters=[("parent_lgd_gp_code", "in", ["174523", "174548"])]
+    )
+    assert len(edges) == 18
+    assert edges.parent_lgd_gp_code.eq(edges.child_lgd_gp_code).all()
+    assert not edges.same_village_set.any()
+
+
+def test_quoted_november_confirms_ambiguous_april_number():
+    # Compare an unquoted April record to the independently quoted November GP.
+    raw = (
+        "33,TAMIL NADU,33,584,SALEM,608,5744,Gangavalli,05744,634351,"
+        "Belur,634351,227594,95, Belur,000000,3,Village Panchayat,6290,GANGAVALLI"
+    )
+    assert repair_april(raw.split(","))[12:14] == ["227594", "95, Belur"]
+    rows = pd.read_parquet(
+        PANEL_PATH, filters=[("village_code", "=", "634351"), ("year", "=", 2020)]
+    )
+    assert len(rows) == 2
+    assert set(zip(rows.lgd_gp_code, rows.gp_name)) == {("227594", "95, Belur")}
+
+
+def test_ambiguous_block():
+    rows = pd.DataFrame(
+        {
+            "v": ["1", "1", "2", "2"],
+            "b": ["6", "7", "7", "7"],
+            "name": ["a", "b", "x", "y"],
+        }
+    )
+    clear_conflicts(rows, ["v"], ["b", "name"])
+    assert rows.name.isna().all()
+    assert rows.b.isna().tolist() == [True, True, False, False]
+
+
+def test_shared_and_exclusive_villages():
+    def frame(pairs):
+        return pd.DataFrame(
+            pairs, columns=["state_code", "village_code", "lgd_gp_code", "block_code"]
+        ).assign(district_code="4", district_name="d", gp_name="g")
+
+    a = frame(
+        [
+            ("1", "a", "g", "5"),
+            ("1", "a", "h", "5"),
+            ("1", "b", "g", "5"),
+            ("2", "b", "g", "5"),
+            ("3", "b", "g", None),
+        ]
+    )
+    b = frame(
+        [
+            ("1", "a", "h", "5"),
+            ("1", "b", "i", "5"),
+            ("2", "b", "k", "5"),
+            ("3", "b", "k", None),
+        ]
+    )
+    result = compare_rosters(roster(a), roster(b))
+    assert len(result) == 4
+    assert result.loc[result.same_village_set, "state_code"].tolist() == ["2"]
+    partial = result[result.child_lgd_gp_code.eq("i")].iloc[0]
+    assert partial.n_villages_moved == 1 and partial.share_of_parent == 0.5
+    assert not (
+        (result.parent_lgd_gp_code == "g") & (result.child_lgd_gp_code == "h")
+    ).any()
+
+
+def test_2019_roster_counts():
+    by_state = pd.read_csv(REPO_ROOT / "data/checks/gp_2019_comparison.csv")
+    assert by_state.state_code.is_unique
+    assert len(by_state) == 26
+    assert (by_state.same_single_block <= by_state.present_in_april).all()
+    assert (by_state.present_in_april <= by_state.council_codes).all()
+    assert by_state.same_single_block.sum() == 182416
